@@ -1,0 +1,729 @@
+// =============================================================
+// Civil Services Coaching Platform — Prisma Schema
+// PostgreSQL + Prisma ORM
+// =============================================================
+
+generator client {
+  provider      = "prisma-client-js"
+  // native = your machine; rhel-openssl-3.0.x = Vercel's Node runtime
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  // Neon: DATABASE_URL = pooled connection (-pooler host) used by the app,
+  // DIRECT_URL = direct connection used by migrations.
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+  STAFF
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PENDING
+  SUSPENDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+  DISPUTED
+}
+
+enum LessonType {
+  RECORDED_VIDEO
+  LIVE_CLASS
+  PDF
+  NOTES
+  QUIZ
+  TEST
+  ASSIGNMENT
+}
+
+// How a course is delivered. A course is one or the other, never both:
+//   RECORDED — teachers/admins upload pre-recorded videos
+//   LIVE     — live classes only; their recordings are added to the course automatically
+enum CourseType {
+  RECORDED
+  LIVE
+}
+
+enum LiveClassStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+  CANCELLED
+}
+
+enum VideoStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+  ARCHIVED
+}
+
+enum MaterialType {
+  PDF
+  NOTES
+  SLIDE
+  ASSIGNMENT
+  REFERENCE
+}
+
+enum SecurityEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGOUT
+  PASSWORD_CHANGED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  NEW_DEVICE_REGISTERED
+  DEVICE_REMOVED
+  DEVICE_BLOCKED
+  PLAYBACK_AUTHORIZED
+  PLAYBACK_UNAUTHORIZED
+  CONCURRENT_SESSION_VIOLATION
+  CONCURRENT_PLAYBACK_VIOLATION
+  ACCOUNT_LOCKED
+  ACCOUNT_UNLOCKED
+  SUBSCRIPTION_ACTIVATED
+  SUBSCRIPTION_EXPIRED
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  ADMIN_ACTION
+  SUSPICIOUS_ACTIVITY
+  TOKEN_REFRESH
+  SESSION_EXPIRED
+  OTP_SENT
+  OTP_VERIFIED
+  OTP_FAILED
+}
+
+enum DeviceType {
+  ANDROID
+  IOS
+  WEB
+  DESKTOP
+}
+
+// ─── User & Auth ─────────────────────────────────────────────
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  phone             String?   @unique
+  passwordHash      String
+  role              Role      @default(STUDENT)
+  isActive          Boolean   @default(true)
+  isEmailVerified   Boolean   @default(false)
+  isPhoneVerified   Boolean   @default(false)
+  isLocked          Boolean   @default(false)
+  lockedUntil       DateTime?
+  failedLoginCount  Int       @default(0)
+  lastLoginAt       DateTime?
+  lastLoginIp       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  studentProfile    StudentProfile?
+  teacherProfile    TeacherProfile?
+  devices           Device[]
+  sessions          Session[]
+  refreshTokens     RefreshToken[]
+  enrollments       CourseEnrollment[]
+  subscriptions     Subscription[]
+  payments          Payment[]
+  attendances       Attendance[]
+  videoPlaybackSessions VideoPlaybackSession[]
+  securityEvents    SecurityEvent[]
+  passwordResetTokens PasswordResetToken[]
+  emailVerifications  EmailVerification[]
+  offlineDownloads    OfflineDownload[]
+
+  @@map("users")
+  @@index([email])
+  @@index([phone])
+  @@index([role])
+}
+
+model StudentProfile {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName       String
+  lastName        String
+  displayName     String?
+  avatarUrl       String?
+  dateOfBirth     DateTime?
+  gender          String?
+  city            String?
+  state           String?
+  pincode         String?
+  targetExam      String?   // UPSC, MPSC, UPPSC, etc.
+  targetYear      Int?
+  bio             String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("student_profiles")
+}
+
+model TeacherProfile {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName       String
+  lastName        String
+  displayName     String?
+  avatarUrl       String?
+  bio             String?
+  qualification   String?
+  specialization  String[]
+  experience      Int?      // years
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  assignedSubjects TeacherSubject[]
+  classes          LiveClass[]
+  lessons          Lesson[]
+
+  @@map("teacher_profiles")
+}
+
+// ─── Auth Tokens ─────────────────────────────────────────────
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  deviceId    String?
+  expiresAt   DateTime
+  isRevoked   Boolean   @default(false)
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  ipAddress   String?
+  userAgent   String?
+
+  @@map("refresh_tokens")
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  isUsed      Boolean   @default(false)
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("password_reset_tokens")
+  @@index([userId])
+}
+
+model EmailVerification {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  type        String    // EMAIL_VERIFY | PHONE_OTP
+  expiresAt   DateTime
+  isUsed      Boolean   @default(false)
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@map("email_verifications")
+  @@index([userId])
+}
+
+// ─── Device & Session ────────────────────────────────────────
+
+model Device {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId        String      // Client-generated fingerprint
+  deviceName      String?
+  deviceType      DeviceType  @default(WEB)
+  osName          String?
+  osVersion       String?
+  appVersion      String?
+  lastIpAddress   String?
+  lastActiveAt    DateTime?
+  isActive        Boolean     @default(true)
+  isBlocked       Boolean     @default(false)
+  blockedReason   String?
+  registeredAt    DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  sessions        Session[]
+  videoPlaybackSessions VideoPlaybackSession[]
+  offlineDownloads OfflineDownload[]
+
+  @@unique([userId, deviceId])
+  @@map("devices")
+  @@index([userId])
+  @@index([deviceId])
+}
+
+model Session {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId      String?
+  device        Device?   @relation(fields: [deviceId], references: [id])
+  sessionToken  String    @unique
+  ipAddress     String?
+  userAgent     String?
+  isActive      Boolean   @default(true)
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("sessions")
+  @@index([userId])
+  @@index([sessionToken])
+}
+
+// ─── Course Hierarchy ────────────────────────────────────────
+
+model Course {
+  id              String    @id @default(uuid())
+  title           String
+  slug            String    @unique
+  type            CourseType @default(RECORDED)
+  description     String?
+  shortDesc       String?
+  thumbnailUrl    String?
+  thumbnailKey    String?   // Object storage key of an uploaded thumbnail — never sent to the public
+  bannerUrl       String?
+  // Lesson whose video plays as the public course preview (watchable without enrollment)
+  previewLessonId String?   @unique
+  previewLesson   Lesson?   @relation("CoursePreview", fields: [previewLessonId], references: [id], onDelete: SetNull)
+  targetExam      String?   // UPSC, MPSC, etc.
+  targetYear      Int?
+  language        String    @default("English")
+  level           String?   // Foundation, Advanced, etc.
+  durationMonths  Int?
+  totalLessons    Int       @default(0)
+  totalVideos     Int       @default(0)
+  isPublished     Boolean   @default(false)
+  isFeatured      Boolean   @default(false)
+  price           Decimal   @default(0) @db.Decimal(10, 2)
+  discountPrice   Decimal?  @db.Decimal(10, 2)
+  currency        String    @default("INR")
+  maxDevices      Int       @default(2)
+  maxConcurrent   Int       @default(1)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  subjects        Subject[]
+  enrollments     CourseEnrollment[]
+  subscriptions   Subscription[]
+  announcements   Announcement[]
+  teacherSubjects TeacherSubject[]
+  liveClasses     LiveClass[]
+
+  @@map("courses")
+  @@index([slug])
+  @@index([type])
+  @@index([isPublished])
+}
+
+model Subject {
+  id          String    @id @default(uuid())
+  courseId    String
+  course      Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  slug        String
+  description String?
+  iconUrl     String?
+  order       Int       @default(0)
+  isPublished Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  modules     Module[]
+  teachers    TeacherSubject[]
+  liveClasses LiveClass[]
+
+  @@unique([courseId, slug])
+  @@map("subjects")
+  @@index([courseId])
+}
+
+model TeacherSubject {
+  id          String         @id @default(uuid())
+  teacherId   String
+  teacher     TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subjectId   String
+  subject     Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  courseId    String
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  createdAt   DateTime       @default(now())
+
+  @@unique([teacherId, subjectId])
+  @@map("teacher_subjects")
+}
+
+model Module {
+  id          String    @id @default(uuid())
+  subjectId   String
+  subject     Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  order       Int       @default(0)
+  isPublished Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  lessons     Lesson[]
+
+  @@map("modules")
+  @@index([subjectId])
+}
+
+model Lesson {
+  id              String      @id @default(uuid())
+  moduleId        String
+  module          Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  teacherId       String?
+  teacher         TeacherProfile? @relation(fields: [teacherId], references: [id])
+  title           String
+  description     String?
+  type            LessonType
+  order           Int         @default(0)
+  isPublished     Boolean     @default(false)
+  isFree          Boolean     @default(false)  // preview lesson
+  durationSeconds Int?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  video           Video?
+  previewOf       Course?     @relation("CoursePreview")
+  liveClass       LiveClass?
+  materials       StudyMaterial[]
+  attendance      Attendance[]
+
+  @@map("lessons")
+  @@index([moduleId])
+  @@index([type])
+}
+
+// ─── Video ───────────────────────────────────────────────────
+
+model Video {
+  id                  String      @id @default(uuid())
+  lessonId            String      @unique
+  lesson              Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  title               String
+  description         String?
+  // Provider metadata — never expose raw URLs to frontend
+  providerName        String      // cloudflare_stream | mux | stub
+  providerVideoId     String      // ID in the video provider system
+  providerAccountId   String?
+  thumbnailUrl        String?     // Public thumbnail only
+  durationSeconds     Int?
+  status              VideoStatus @default(PROCESSING)
+  hlsUrl              String?     // Never sent to frontend directly
+  dashUrl             String?     // Never sent to frontend directly
+  isDrmEnabled        Boolean     @default(false)
+  isWatermarkEnabled  Boolean     @default(true)
+  viewCount           Int         @default(0)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  playbackSessions    VideoPlaybackSession[]
+  offlineDownloads    OfflineDownload[]
+
+  @@map("videos")
+  @@index([providerVideoId])
+  @@index([status])
+}
+
+model VideoPlaybackSession {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId         String
+  video           Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  deviceId        String?
+  device          Device?   @relation(fields: [deviceId], references: [id])
+  tokenId         String    @unique  // short-lived token reference
+  isActive        Boolean   @default(true)
+  startedAt       DateTime  @default(now())
+  lastHeartbeatAt DateTime  @default(now())
+  endedAt         DateTime?
+  ipAddress       String?
+  userAgent       String?
+
+  @@map("video_playback_sessions")
+  @@index([userId])
+  @@index([videoId])
+  @@index([isActive])
+  @@index([userId, isActive])
+}
+
+// ─── Live Class ──────────────────────────────────────────────
+
+model LiveClass {
+  id                String          @id @default(uuid())
+  courseId          String
+  course            Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subjectId         String?
+  subject           Subject?        @relation(fields: [subjectId], references: [id])
+  lessonId          String?         @unique
+  lesson            Lesson?         @relation(fields: [lessonId], references: [id])
+  teacherId         String
+  teacher           TeacherProfile  @relation(fields: [teacherId], references: [id])
+  title             String
+  description       String?
+  livekitRoomName   String          @unique
+  scheduledStart    DateTime
+  scheduledEnd      DateTime
+  actualStart       DateTime?
+  actualEnd         DateTime?
+  status            LiveClassStatus @default(SCHEDULED)
+  maxParticipants   Int?
+  isRecorded        Boolean         @default(true)
+  recordingVideoId  String?         // Reference to recorded video after class
+  meetingPassword   String?
+  reminderSentAt    DateTime?       // When the "starting soon" email went out
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  attendances       Attendance[]
+
+  @@map("live_classes")
+  @@index([courseId])
+  @@index([teacherId])
+  @@index([status])
+  @@index([scheduledStart])
+  @@index([status, scheduledEnd])
+}
+
+model Attendance {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId      String?
+  lesson        Lesson?   @relation(fields: [lessonId], references: [id])
+  liveClassId   String?
+  liveClass     LiveClass? @relation(fields: [liveClassId], references: [id])
+  joinedAt      DateTime  @default(now())
+  leftAt        DateTime?
+  durationSecs  Int?
+  ipAddress     String?
+  deviceType    String?
+
+  @@map("attendances")
+  @@unique([liveClassId, userId])
+  @@index([userId])
+  @@index([liveClassId])
+}
+
+// ─── Study Materials ─────────────────────────────────────────
+
+model StudyMaterial {
+  id              String        @id @default(uuid())
+  lessonId        String?
+  lesson          Lesson?       @relation(fields: [lessonId], references: [id])
+  title           String
+  description     String?
+  type            MaterialType
+  // Never expose storageKey directly to frontend — use signed URLs
+  storageProvider String        // s3 | r2 | local
+  storageKey      String        // Non-predictable key in private storage
+  mimeType        String?
+  fileSizeBytes   Int?
+  isPublic        Boolean       @default(false)
+  downloadCount   Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("study_materials")
+  @@index([lessonId])
+}
+
+// ─── Enrollment & Subscription ───────────────────────────────
+
+model CourseEnrollment {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId        String
+  course          Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrolledAt      DateTime  @default(now())
+  expiresAt       DateTime?
+  isActive        Boolean   @default(true)
+  source          String?   // payment | admin | promo | gift
+
+  subscriptionId  String?
+  subscription    Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@unique([userId, courseId])
+  @@map("course_enrollments")
+  @@index([userId])
+  @@index([courseId])
+  @@index([isActive])
+}
+
+model Subscription {
+  id              String              @id @default(uuid())
+  userId          String
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId        String
+  course          Course              @relation(fields: [courseId], references: [id])
+  status          SubscriptionStatus  @default(PENDING)
+  startDate       DateTime?
+  endDate         DateTime?
+  autoRenew       Boolean             @default(false)
+  amount          Decimal             @db.Decimal(10, 2)
+  currency        String              @default("INR")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  payments        Payment[]
+  enrollments     CourseEnrollment[]
+
+  @@map("subscriptions")
+  @@index([userId])
+  @@index([courseId])
+  @@index([status])
+}
+
+// ─── Payment ─────────────────────────────────────────────────
+
+model Payment {
+  id                  String        @id @default(uuid())
+  userId              String
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionId      String?
+  subscription        Subscription? @relation(fields: [subscriptionId], references: [id])
+  courseId            String?
+  provider            String        // razorpay | stripe | manual
+  providerOrderId     String?
+  providerPaymentId   String?       @unique
+  providerSignature   String?
+  amount              Decimal       @db.Decimal(10, 2)
+  currency            String        @default("INR")
+  status              PaymentStatus @default(PENDING)
+  failureReason       String?
+  webhookVerified     Boolean       @default(false)
+  webhookPayload      Json?         // Store verified webhook for audit
+  refundId            String?
+  refundAmount        Decimal?      @db.Decimal(10, 2)
+  metadata            Json?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@map("payments")
+  @@index([userId])
+  @@index([providerPaymentId])
+  @@index([providerOrderId])
+  @@index([status])
+}
+
+// ─── Announcements ───────────────────────────────────────────
+
+model Announcement {
+  id          String    @id @default(uuid())
+  courseId    String?
+  course      Course?   @relation(fields: [courseId], references: [id])
+  title       String
+  content     String
+  isPinned    Boolean   @default(false)
+  isPublished Boolean   @default(true)
+  publishedAt DateTime  @default(now())
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("announcements")
+  @@index([courseId])
+  @@index([isPublished])
+}
+
+// ─── Security Events ─────────────────────────────────────────
+
+model SecurityEvent {
+  id          String            @id @default(uuid())
+  userId      String?
+  user        User?             @relation(fields: [userId], references: [id])
+  type        SecurityEventType
+  description String?
+  ipAddress   String?
+  userAgent   String?
+  deviceId    String?
+  metadata    Json?             // Additional context — NO secrets
+  severity    String            @default("INFO")  // INFO | WARN | CRITICAL
+  createdAt   DateTime          @default(now())
+
+  @@map("security_events")
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+  @@index([severity])
+}
+
+// ─── Offline Downloads (Mobile App DRM Offline) ──────────────
+
+model OfflineDownload {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId           String
+  video             Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  deviceId          String
+  device            Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  // Provider metadata — NO license key material stored here
+  // Keys are stored by the mobile app in Keychain / EncryptedSharedPreferences
+  providerName      String
+  providerLicenseId String?
+  expiresAt         DateTime
+  isActive          Boolean   @default(true)
+  deletedAt         DateTime?
+  lastHeartbeatAt   DateTime  @default(now())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([userId, videoId, deviceId])
+  @@map("offline_downloads")
+  @@index([userId])
+  @@index([deviceId])
+  @@index([isActive])
+}
+
+// ─── Platform Settings ───────────────────────────────────────
+
+model PlatformSetting {
+  id          String    @id @default(uuid())
+  key         String    @unique
+  value       String
+  description String?
+  updatedAt   DateTime  @updatedAt
+  updatedBy   String?
+
+  @@map("platform_settings")
+}
