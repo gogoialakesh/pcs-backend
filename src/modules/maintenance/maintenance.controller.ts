@@ -5,8 +5,9 @@ import { Public } from '../../common/decorators/public.decorator';
 import { MaintenanceService } from './maintenance.service';
 
 /**
- * Scheduler entry point (Vercel Cron sends "Authorization: Bearer <CRON_SECRET>").
- * Disabled unless CRON_SECRET is set.
+ * Runs maintenance on demand. The API already runs it hourly on its own; this
+ * is for tests and manual runs. Disabled unless CRON_SECRET is set; the caller
+ * sends "Authorization: Bearer <CRON_SECRET>".
  */
 @Controller('cron')
 export class MaintenanceController {

@@ -1,0 +1,25 @@
+# Environment / Secrets
+.env
+.env.*
+!.env.example
+.dev.vars*
+*.pem
+*.key
+secrets/
+
+# Node / Build
+node_modules/
+npm-debug.log*
+dist/
+build/
+*.tsbuildinfo
+
+# Prisma backups
+prisma/migrations/*.sql.bak
+
+# Logs & misc
+logs/
+*.log
+uploads/
+coverage/
+.DS_Store

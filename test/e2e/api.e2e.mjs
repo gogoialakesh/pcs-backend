@@ -11,6 +11,7 @@
  * re-run against the same database.
  */
 import crypto from 'node:crypto';
+import os from 'node:os';
 import prismaPkg from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
@@ -51,12 +52,12 @@ function expectStatus(res, status, code) {
   if (code) expect(res.body?.code === code, `expected code ${code}, got ${res.body?.code} (${res.body?.message})`);
 }
 
-async function api(method, path, { token, body, device, headers = {}, raw } = {}) {
+async function api(method, path, { token, body, device, headers = {}, raw, base = API } = {}) {
   const h = { ...headers };
   if (token) h.Authorization = `Bearer ${token}`;
   if (device) h['X-Device-ID'] = device;
   if (body !== undefined && !raw) h['Content-Type'] = 'application/json';
-  const res = await fetch(API + path, {
+  const res = await fetch(base + path, {
     method,
     headers: h,
     body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
@@ -376,6 +377,68 @@ async function main() {
   });
 
   // ════════════════════════════════════════════════════════════
+  group('Admin payments');
+
+  // What the admin page should show, worked out the slow, obvious way.
+  async function expectedPayments(status) {
+    const courses = await prisma.course.findMany({ select: { id: true, type: true } });
+    const ids = (t) => courses.filter((c) => c.type === t).map((c) => c.id);
+    const base = status ? { status } : {};
+    return {
+      all: await prisma.payment.count({ where: base }),
+      subscription: await prisma.payment.count({ where: { ...base, courseId: { in: ids('LIVE') } } }),
+      purchase: await prisma.payment.count({ where: { ...base, courseId: { in: ids('RECORDED') } } }),
+      revenue: async (t) => prisma.payment.aggregate({
+        where: { status: 'SUCCESS', provider: { not: 'mock' }, courseId: { in: ids(t) } }, _sum: { amount: true }, _count: true,
+      }),
+    };
+  }
+
+  await test('tab counts match the database, with and without a status filter', async () => {
+    for (const status of [undefined, 'SUCCESS', 'PENDING']) {
+      const qs = status ? `&status=${status}` : '';
+      const r = await api('GET', `/payments/admin/all?limit=5${qs}`, { token: S.admin.accessToken });
+      expectStatus(r, 200);
+      const want = await expectedPayments(status);
+      for (const k of ['all', 'subscription', 'purchase']) {
+        expect(r.data.counts[k] === want[k], `${status || 'any'} ${k}: got ${r.data.counts[k]}, expected ${want[k]}`);
+      }
+    }
+  });
+
+  await test('a category tab lists only its own payments, newest first, paged', async () => {
+    const want = await expectedPayments();
+    for (const [category, type] of [['subscription', 'LIVE'], ['purchase', 'RECORDED']]) {
+      const r = await api('GET', `/payments/admin/all?category=${category}&limit=100`, { token: S.admin.accessToken });
+      expectStatus(r, 200);
+      expect(r.data.pagination.total === want[category], `${category} total ${r.data.pagination.total}, expected ${want[category]}`);
+      expect(r.data.data.length === Math.min(100, want[category]), `${category} returned ${r.data.data.length} rows`);
+      expect(r.data.data.every((p) => p.courseType === type), `${category} tab contains another type`);
+      const times = r.data.data.map((p) => new Date(p.createdAt).getTime());
+      expect(times.every((t, i) => i === 0 || times[i - 1] >= t), `${category} not newest first`);
+      if (want[category] >= 2) {
+        const page2 = await api('GET', `/payments/admin/all?category=${category}&limit=1&page=2`, { token: S.admin.accessToken });
+        expect(page2.data.data[0]?.id === r.data.data[1].id, `${category} page 2 is not the second payment`);
+      }
+    }
+    const live = await api('GET', '/payments/admin/all?category=subscription', { token: S.admin.accessToken });
+    expect(live.data.data.some((p) => p.courseId === S.L.id), 'the live-course purchase above is not under Subscribed');
+  });
+
+  await test('category revenue matches the database; unknown status is refused', async () => {
+    const want = await expectedPayments();
+    for (const [category, type] of [['subscription', 'LIVE'], ['purchase', 'RECORDED']]) {
+      const r = await api('GET', `/payments/admin/revenue?category=${category}`, { token: S.admin.accessToken });
+      expectStatus(r, 200);
+      const agg = await want.revenue(type);
+      expect(Number(r.data.totalRevenue) === Number(agg._sum.amount ?? 0), `${category} revenue ${r.data.totalRevenue}, expected ${agg._sum.amount ?? 0}`);
+      expect(r.data.totalPayments === agg._count, `${category} payments ${r.data.totalPayments}, expected ${agg._count}`);
+    }
+    expectStatus(await api('GET', '/payments/admin/all?status=BOGUS', { token: S.admin.accessToken }), 400, 'INVALID_STATUS');
+    expectStatus(await api('GET', '/payments/admin/revenue', { token: S.s1.auth.accessToken }), 403);
+  });
+
+  // ════════════════════════════════════════════════════════════
   group('Live classes');
 
   await test('live classes cannot be scheduled on a recorded course', async () => {
@@ -476,6 +539,25 @@ async function main() {
     expectStatus(await api('POST', `/videos/${S.playToken}/end`, { token: S.s1.auth.accessToken }), 204);
     expectStatus(await api('POST', `/videos/${S.playToken}/heartbeat`, { token: S.s1.auth.accessToken }), 403, 'PLAYBACK_SESSION_ENDED');
     expectStatus(await api('GET', `/videos/${S.Rvideo.id}/playback`, { token: S.s2.auth.accessToken, device: 's2-dev1' }), 403, 'COURSE_ACCESS_DENIED');
+  });
+
+  await test('playback records the IP the proxy vouches for, never one a client made up', async () => {
+    const spoofed = '203.0.113.9';
+    const play = async (base) => {
+      const r = await api('GET', `/videos/${S.Rvideo.id}/playback`, { token: S.s1.auth.accessToken, device: 's1-dev1', base, headers: { 'X-Forwarded-For': spoofed } });
+      expectStatus(r, 200);
+      const session = await prisma.videoPlaybackSession.findUnique({ where: { tokenId: r.data.tokenId } });
+      expectStatus(await api('POST', `/videos/${r.data.tokenId}/end`, { token: S.s1.auth.accessToken }), 204);
+      return session.ipAddress;
+    };
+    // Through the local proxy (loopback), the forwarded IP is the visitor's.
+    expect(await play(API) === spoofed, 'loopback proxy header not used');
+    // From anywhere else the header is ignored.
+    const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    if (!lan) { console.log('      (no LAN address; direct-connection half skipped)'); return; }
+    const recorded = await play(API.replace(/\/\/[^/:]+/, `//${lan.address}`));
+    expect(recorded !== spoofed, `a direct client set its own IP (${recorded})`);
+    expect(recorded?.endsWith(lan.address), `expected the socket address ${lan.address}, got ${recorded}`);
   });
 
   await test('public course preview plays without signing in', async () => {

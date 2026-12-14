@@ -42,10 +42,7 @@ export class OfflineController {
     @Headers('x-device-id') deviceId: string,
     @Req() req: Request,
   ) {
-    const ipAddress =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
+    const ipAddress = req.ip || 'unknown';
 
     return this.offlineService.authorizeDownload(userId, dto.videoId, deviceId, ipAddress);
   }
@@ -95,10 +92,7 @@ export class OfflineController {
     @Headers('x-device-id') deviceId: string,
     @Req() req: Request,
   ) {
-    const ipAddress =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
+    const ipAddress = req.ip || 'unknown';
     return this.offlineService.switchOfflineDevice(userId, deviceId, ipAddress);
   }
 

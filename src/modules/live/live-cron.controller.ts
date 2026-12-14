@@ -6,9 +6,9 @@ import { LiveReminderService } from './live-reminder.service';
 import { LiveRecordingService } from './live-recording.service';
 
 /**
- * Entry point for a scheduler (for example Vercel Cron) on hosts that cannot
- * run background timers. Disabled unless CRON_SECRET is set; the caller must
- * send it as "Authorization: Bearer <CRON_SECRET>".
+ * Runs the live-class reminder check on demand. The API already runs it every
+ * minute on its own; this is for tests and manual runs. Disabled unless
+ * CRON_SECRET is set; the caller must send "Authorization: Bearer <CRON_SECRET>".
  */
 @Controller('live/cron')
 export class LiveCronController {

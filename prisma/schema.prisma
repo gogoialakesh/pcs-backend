@@ -5,8 +5,9 @@
 
 generator client {
   provider      = "prisma-client-js"
-  // native = your machine; rhel-openssl-3.0.x = Vercel's Node runtime
-  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+  // native = the machine running `prisma generate`. The VPS builds each release
+  // itself (deploy/server-release.sh), so it gets its own engine this way too.
+  binaryTargets = ["native"]
 }
 
 datasource db {

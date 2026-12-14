@@ -13,7 +13,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { PaymentsService } from './payments.service';
+import { PaymentsService, isPaymentCategory } from './payments.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -104,14 +104,21 @@ export class PaymentsController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('status') status?: string,
+    @Query('category') category?: string,
   ) {
-    return this.paymentsService.getAdminPayments({ page, limit, status });
+    // category: 'subscription' (live courses) or 'purchase' (recorded courses); anything else lists all
+    return this.paymentsService.getAdminPayments({
+      page,
+      limit,
+      status,
+      category: isPaymentCategory(category) ? category : undefined,
+    });
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Get('admin/revenue')
-  async getRevenue() {
-    return this.paymentsService.getRevenueStats();
+  async getRevenue(@Query('category') category?: string) {
+    return this.paymentsService.getRevenueStats(isPaymentCategory(category) ? category : undefined);
   }
 }

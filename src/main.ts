@@ -6,7 +6,7 @@ import { AppModule } from './app.module';
 import { AppLogger } from './common/logger/app.logger';
 import { configureApp } from './app.setup';
 
-/** Local development / any long-running Node host. On Vercel, see serverless.ts. */
+/** Entry point locally and on the VPS, where systemd runs it (deploy/pcs-api.service). */
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     logger: new AppLogger(),
@@ -17,11 +17,14 @@ async function bootstrap() {
   const { nodeEnv, corsOrigins } = configureApp(app);
   app.enableShutdownHooks();
 
-  const port = app.get(ConfigService).get<number>('PORT', 4000);
-  await app.listen(port, '0.0.0.0');
+  const config = app.get(ConfigService);
+  const port = config.get<number>('PORT', 4000);
+  // On the VPS HOST=127.0.0.1, so the only way in is through Caddy on the same machine.
+  const host = config.get<string>('HOST', '0.0.0.0');
+  await app.listen(port, host);
 
   const logger = new Logger('Bootstrap');
-  logger.log(`🚀 Backend running at http://localhost:${port}/api/v1`);
+  logger.log(`🚀 Backend running at http://${host}:${port}/api/v1`);
   logger.log(`   Environment: ${nodeEnv}`);
   logger.log(`   CORS origins: ${corsOrigins.join(', ')}`);
 }

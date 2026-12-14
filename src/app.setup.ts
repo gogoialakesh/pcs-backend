@@ -8,10 +8,7 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const cookieParser = require('cookie-parser');
 
-/**
- * Everything that configures the HTTP app — shared by the long-running local
- * server (main.ts) and the Vercel serverless function (serverless.ts).
- */
+/** Everything that configures the HTTP app (called from main.ts). */
 export function configureApp(app: INestApplication) {
   const configService = app.get(ConfigService);
   const nodeEnv = configService.get<string>('NODE_ENV', 'development');
@@ -40,6 +37,21 @@ export function configureApp(app: INestApplication) {
       throw new Error('JWT_SECRET is too short (minimum 32 characters).');
     }
   }
+
+  // ── Client IP behind the reverse proxy ─────────────────────
+  // On the VPS, Caddy (same machine) sets X-Forwarded-For to the visitor's IP,
+  // already resolved through Cloudflare, so 'loopback' is right. On a PaaS
+  // (Render, Koyeb), set TRUST_PROXY=1 so the platform's proxy hop is trusted.
+  // Rate limits and security events key on req.ip.
+  const rawTrustProxy = configService.get<string>('TRUST_PROXY', 'loopback').trim();
+  const trustProxy = /^\d+$/.test(rawTrustProxy)
+    ? Number(rawTrustProxy)
+    : rawTrustProxy === 'true'
+      ? true
+      : rawTrustProxy === 'false'
+        ? false
+        : rawTrustProxy;
+  app.getHttpAdapter().getInstance().set('trust proxy', trustProxy);
 
   // ── Security headers (Helmet) ──────────────────────────────
   app.use(

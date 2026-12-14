@@ -21,12 +21,17 @@ const DEFAULT_MAX_UPLOAD_MB = 20480;
 /** R2 videos play as uploaded, so only formats every browser plays natively. */
 const R2_VIDEO_TYPES: Record<string, string> = { 'video/mp4': '.mp4', 'video/x-m4v': '.m4v', 'video/webm': '.webm' };
 const MIB = 1024 * 1024;
-const R2_MIN_PART_BYTES = 16 * MIB;
+/**
+ * R2's minimum part size. Small parts matter: a single connection to R2 is far
+ * slower than several, and the browser uploads parts in parallel, so a file
+ * that fits in one part would upload over one slow connection.
+ */
+const R2_MIN_PART_BYTES = 5 * MIB;
 const R2_MAX_PARTS = 10000;
 
 /**
  * Video uploads, straight from the browser so large files never pass through
- * the API (Vercel caps request bodies at 4.5 MB).
+ * the API (Cloudflare's proxy caps request bodies at 100 MB).
  *
  * VIDEO_PROVIDER=r2: the file goes to the private R2 bucket as a multipart
  * upload (one presigned URL per part, resumable) and is played as-is.

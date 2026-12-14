@@ -41,7 +41,7 @@ export class NotificationEmailService {
           ].join('\n'),
         ],
         buttonLabel: 'Start learning',
-        buttonUrl: this.link(`/dashboard/student/courses/${course.id}`),
+        buttonUrl: this.link(`/dashboard/student/courses/view?id=${course.id}`),
         footer: `Keep this email as your receipt. If you did not make this purchase, contact ${this.email.brand} support.`,
       });
     });
@@ -84,7 +84,7 @@ export class NotificationEmailService {
         subject: `You have been enrolled in ${course.title}`,
         lines: [`You now have access to ${course.title} on ${this.email.brand}.`],
         buttonLabel: 'Open the course',
-        buttonUrl: this.link(`/dashboard/student/courses/${course.id}`),
+        buttonUrl: this.link(`/dashboard/student/courses/view?id=${course.id}`),
       });
     });
   }
@@ -194,7 +194,7 @@ export class NotificationEmailService {
           ...(reason ? [`Reason given by the payment provider: ${reason}`] : []),
           'You have not been enrolled. If any amount was deducted, your bank will normally return it within a few working days. You can try again at any time.',
         ],
-        ...(course ? { buttonLabel: 'Try again', buttonUrl: this.link(`/courses/${course.id}`) } : {}),
+        ...(course ? { buttonLabel: 'Try again', buttonUrl: this.link(`/courses/view?id=${course.id}`) } : {}),
       });
     });
   }

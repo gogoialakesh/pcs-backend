@@ -10,8 +10,24 @@ import { NotificationEmailService } from '../../common/email/notification-email.
 import { PrismaService } from '../../config/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { SecurityService } from '../security/security.service';
-import { Payment, PaymentStatus, SecurityEventType, SubscriptionStatus } from '@prisma/client';
+import { CourseType, Payment, PaymentStatus, Prisma, SecurityEventType, SubscriptionStatus } from '@prisma/client';
 import * as crypto from 'crypto';
+
+/**
+ * How the admin groups payments, by the kind of course paid for:
+ *   subscription — live courses (a subscription to live classes)
+ *   purchase     — recorded courses (a one-time purchase)
+ */
+export type PaymentCategory = 'subscription' | 'purchase';
+/** Live courses are sold as subscriptions, recorded courses as one-time purchases. */
+const CATEGORY_COURSE_TYPE: Record<PaymentCategory, CourseType> = {
+  subscription: CourseType.LIVE,
+  purchase: CourseType.RECORDED,
+};
+
+export function isPaymentCategory(value: unknown): value is PaymentCategory {
+  return value === 'subscription' || value === 'purchase';
+}
 
 /**
  * Payment Service — Razorpay Integration Architecture
@@ -386,57 +402,84 @@ export class PaymentsService {
     return this.withCourseTitles(payments);
   }
 
-  async getAdminPayments(query: { page?: number; limit?: number; status?: string }) {
+  async getAdminPayments(query: { page?: number; limit?: number; status?: string; category?: PaymentCategory }) {
     const take = Math.min(Number(query.limit) || 20, 100);
     const skip = ((Number(query.page) || 1) - 1) * take;
-    const where: any = {};
-    if (query.status) where.status = query.status;
+    const status = this.parseStatus(query.status);
+    const base: Prisma.PaymentWhereInput = status ? { status } : {};
+    const statusSql = status ? Prisma.sql`AND p."status" = ${status}::"PaymentStatus"` : Prisma.empty;
 
-    const [payments, total] = await Promise.all([
-      this.prisma.payment.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          courseId: true,
-          amount: true,
-          currency: true,
-          status: true,
-          provider: true,
-          providerOrderId: true,
-          providerPaymentId: true,
-          webhookVerified: true,
-          failureReason: true,
-          refundAmount: true,
-          createdAt: true,
-          user: {
-            select: {
-              id: true,
-              email: true,
-              studentProfile: { select: { firstName: true, lastName: true } },
-            },
+    // Payment has no relation to Course (courses can be deleted while their payments
+    // stay), so the category split joins the two tables in the database instead of
+    // loading every course id.
+    const [all, byType, pageIds] = await Promise.all([
+      this.prisma.payment.count({ where: base }),
+      this.prisma.$queryRaw<{ type: CourseType; count: bigint }[]>`
+        SELECT c."type" AS type, count(*) AS count
+        FROM "payments" p JOIN "courses" c ON c."id" = p."courseId"
+        WHERE TRUE ${statusSql}
+        GROUP BY c."type"`,
+      query.category
+        ? this.prisma.$queryRaw<{ id: string }[]>`
+            SELECT p."id" FROM "payments" p JOIN "courses" c ON c."id" = p."courseId"
+            WHERE c."type" = ${CATEGORY_COURSE_TYPE[query.category]}::"CourseType" ${statusSql}
+            ORDER BY p."createdAt" DESC
+            LIMIT ${take} OFFSET ${skip}`
+        : null,
+    ]);
+    const countOf = (type: CourseType) => Number(byType.find((r) => r.type === type)?.count ?? 0);
+    const counts = { all, subscription: countOf(CourseType.LIVE), purchase: countOf(CourseType.RECORDED) };
+
+    const payments = await this.prisma.payment.findMany({
+      where: pageIds ? { id: { in: pageIds.map((r) => r.id) } } : base,
+      ...(pageIds ? {} : { skip, take }),
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        courseId: true,
+        amount: true,
+        currency: true,
+        status: true,
+        provider: true,
+        providerOrderId: true,
+        providerPaymentId: true,
+        webhookVerified: true,
+        failureReason: true,
+        refundAmount: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            studentProfile: { select: { firstName: true, lastName: true } },
           },
         },
-      }),
-      this.prisma.payment.count({ where }),
-    ]);
+      },
+    });
 
-    return { data: await this.withCourseTitles(payments), pagination: { total, page: query.page || 1, limit: take } };
+    return {
+      data: await this.withCourseTitles(payments),
+      pagination: { total: query.category ? counts[query.category] : all, page: query.page || 1, limit: take },
+      counts,
+    };
   }
 
-  async getRevenueStats() {
+  async getRevenueStats(category?: PaymentCategory) {
     // Test-mode purchases are not real revenue.
-    const result = await this.prisma.payment.aggregate({
-      where: { status: PaymentStatus.SUCCESS, provider: { not: 'mock' } },
-      _sum: { amount: true },
-      _count: true,
-    });
-    return {
-      totalRevenue: result._sum.amount || 0,
-      totalPayments: result._count,
-    };
+    if (!category) {
+      const result = await this.prisma.payment.aggregate({
+        where: { status: PaymentStatus.SUCCESS, provider: { not: 'mock' } },
+        _sum: { amount: true },
+        _count: true,
+      });
+      return { totalRevenue: result._sum.amount || 0, totalPayments: result._count };
+    }
+    const [row] = await this.prisma.$queryRaw<{ total: Prisma.Decimal | null; count: bigint }[]>`
+      SELECT sum(p."amount") AS total, count(*) AS count
+      FROM "payments" p JOIN "courses" c ON c."id" = p."courseId"
+      WHERE p."status" = 'SUCCESS' AND p."provider" <> 'mock'
+        AND c."type" = ${CATEGORY_COURSE_TYPE[category]}::"CourseType"`;
+    return { totalRevenue: row?.total || 0, totalPayments: Number(row?.count ?? 0) };
   }
 
   // ─── Helpers ───────────────────────────────────────────────
@@ -473,11 +516,27 @@ export class PaymentsService {
     return this.subscriptionsService.createSubscription({ userId, courseId, amount, currency });
   }
 
+  /** Adds each payment's course title and type (LIVE = subscription, RECORDED = one-time purchase). */
   private async withCourseTitles<T extends { courseId: string | null }>(payments: T[]) {
     const ids = [...new Set(payments.map((p) => p.courseId).filter((id): id is string => !!id))];
-    const courses = await this.prisma.course.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } });
-    const titles = new Map(courses.map((c) => [c.id, c.title]));
-    return payments.map((p) => ({ ...p, courseTitle: p.courseId ? titles.get(p.courseId) ?? null : null }));
+    const courses = await this.prisma.course.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, title: true, type: true },
+    });
+    const byId = new Map(courses.map((c) => [c.id, c]));
+    return payments.map((p) => {
+      const course = p.courseId ? byId.get(p.courseId) : undefined;
+      return { ...p, courseTitle: course?.title ?? null, courseType: course?.type ?? null };
+    });
+  }
+
+  /** A status filter from the query string; unknown values are rejected rather than sent to the database. */
+  private parseStatus(status?: string): PaymentStatus | undefined {
+    if (!status) return undefined;
+    if (!(Object.values(PaymentStatus) as string[]).includes(status)) {
+      throw new BadRequestException({ message: `Unknown payment status: ${status}`, code: 'INVALID_STATUS' });
+    }
+    return status as PaymentStatus;
   }
 
   private razorpayConfigured() {

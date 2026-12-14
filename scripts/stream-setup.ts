@@ -8,8 +8,9 @@
  *   npm run stream:setup                                   # signing key only
  *   npm run stream:setup -- https://<api-domain>/api/v1/videos/webhooks/stream
  *
- * Prints the env lines to add to backend/.env and to Vercel. Keys are shown
- * once by Cloudflare — store them straight away.
+ * Prints the env lines to add to backend/.env and, for production, to
+ * /srv/pcs/shared/backend.env on the server. Keys are shown once by
+ * Cloudflare — store them straight away.
  */
 import 'dotenv/config';
 
@@ -40,7 +41,7 @@ async function main() {
     console.log(`\n# Signing key already configured (${existingKey}) — not creating another.`);
   } else {
     const key = await call('POST', '/keys');
-    console.log('\n# Signed playback key — add to backend/.env and Vercel:');
+    console.log('\n# Signed playback key — add to backend/.env and the server\'s backend.env:');
     console.log(`VIDEO_PROVIDER_SIGNING_KEY_ID=${key.id}`);
     console.log(`VIDEO_PROVIDER_SIGNING_KEY_PEM=${key.pem}`);
   }

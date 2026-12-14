@@ -13,8 +13,8 @@ const ROUTINE_EVENTS = [SecurityEventType.TOKEN_REFRESH, SecurityEventType.PLAYB
  * expired or used tokens, playback sessions whose player vanished without
  * saying goodbye, and routine security events.
  *
- * Runs hourly on a long-running server, and daily on Vercel through
- * GET /cron/maintenance (see vercel.json).
+ * Runs hourly in the API process. GET /cron/maintenance runs it on demand
+ * (see MaintenanceController).
  */
 @Injectable()
 export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
@@ -27,8 +27,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    // Serverless instances freeze between requests; the Vercel cron covers them.
-    if (process.env.VERCEL || process.env.NODE_ENV === 'test') return;
+    if (process.env.NODE_ENV === 'test') return;
     this.timer = setInterval(() => {
       this.run().catch((err) => this.logger.warn(`Maintenance failed: ${err.message}`));
     }, 60 * 60 * 1000);

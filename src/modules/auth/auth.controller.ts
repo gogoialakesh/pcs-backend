@@ -92,11 +92,8 @@ export class AuthController {
     return this.authService.getMe(user);
   }
 
+  /** Resolved by Express from the proxy headers it trusts (see app.setup.ts). */
   private getIp(req: Request): string {
-    return (
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-      req.socket?.remoteAddress ||
-      'unknown'
-    );
+    return req.ip || 'unknown';
   }
 }

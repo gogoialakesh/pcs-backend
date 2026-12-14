@@ -9,9 +9,8 @@ const CHECK_EVERY_MS = 60_000;
 /**
  * Emails enrolled students shortly before a live class starts.
  *
- * On a long-running server this checks once a minute. Serverless hosts
- * (Vercel) run no background timers, so there the same check is triggered
- * by a scheduled request to GET /live/cron/reminders.
+ * Checks once a minute in the API process. GET /live/cron/reminders runs
+ * the same check on demand (see LiveCronController).
  */
 @Injectable()
 export class LiveReminderService implements OnModuleInit, OnModuleDestroy {
@@ -26,7 +25,6 @@ export class LiveReminderService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (process.env.VERCEL) return;
     this.timer = setInterval(() => {
       this.sendDueReminders().catch((err) => this.logger.error(`Reminder check failed: ${(err as Error).message}`));
     }, CHECK_EVERY_MS);

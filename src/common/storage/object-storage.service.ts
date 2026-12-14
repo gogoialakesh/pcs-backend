@@ -26,9 +26,10 @@ const MAX_PRESIGN_SECONDS = 7 * 24 * 3600;
  *   STORAGE_BUCKET, STORAGE_REGION (auto for R2), STORAGE_ACCESS_KEY, STORAGE_SECRET_KEY
  *
  * Objects are never public. Browsers upload and download with short-lived
- * presigned URLs, so file bytes never pass through the API (Vercel caps
- * function request/response bodies at 4.5 MB). Browser uploads need a bucket
- * CORS rule allowing PUT from the frontend origin — see README.
+ * presigned URLs, so file bytes never pass through the API (Cloudflare's proxy
+ * caps request bodies at 100 MB, and large transfers would tie up the server).
+ * Browser uploads need a bucket CORS rule allowing PUT from the frontend
+ * origin — see README.
  */
 @Injectable()
 export class ObjectStorageService {
