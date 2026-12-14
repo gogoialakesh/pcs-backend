@@ -10,10 +10,14 @@ import { PrismaService } from '../../config/prisma.service';
 import { Role } from '@prisma/client';
 import { getPaginationParams, buildPaginatedResult } from '../../common/utils/pagination.util';
 import { hashPassword } from '../../common/utils/hash.util';
+import { NotificationEmailService } from '../../common/email/notification-email.service';
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationEmailService,
+  ) {}
 
   async findById(id: string) {
     const user = await this.prisma.user.findUnique({
@@ -102,8 +106,8 @@ export class UsersService {
   }
 
   /**
-   * Admin — create a teacher account. There is no email delivery, so the
-   * temporary password is returned once for the admin to share.
+   * Admin — create a teacher account, email the login URL and temporary password,
+   * and return the credentials once in case manual sharing is needed.
    */
   async createTeacher(data: {
     email: string;
@@ -144,7 +148,14 @@ export class UsersService {
       },
       select: { id: true, email: true, role: true, isActive: true, createdAt: true, teacherProfile: true },
     });
-    return { user, temporaryPassword };
+
+    const emailSent = await this.notifications.teacherAccountCreated({
+      email: user.email,
+      firstName: data.firstName,
+      temporaryPassword,
+    });
+
+    return { user, temporaryPassword, emailSent };
   }
 
   async adminUpdateUser(userId: string, data: {

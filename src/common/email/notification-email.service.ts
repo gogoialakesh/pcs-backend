@@ -222,6 +222,38 @@ export class NotificationEmailService {
     });
   }
 
+  /** Admin created a teacher account; sends login URL and temporary password. Never throws. */
+  async teacherAccountCreated(params: {
+    email: string;
+    firstName?: string;
+    temporaryPassword: string;
+  }): Promise<boolean> {
+    try {
+      const loginUrl = this.link('/auth/login');
+      return await this.email.sendMessage(
+        { email: params.email, firstName: params.firstName },
+        {
+          subject: `Your ${this.email.brand} teacher account is ready`,
+          lines: [
+            `An administrator has created a teacher account for you on ${this.email.brand}.`,
+            [
+              `Login URL: ${loginUrl}`,
+              `Email: ${params.email}`,
+              `Temporary password: ${params.temporaryPassword}`,
+            ].join('\n'),
+            'Please keep your credentials private. You can update your password anytime using "Forgot password" on the login page.',
+          ],
+          buttonLabel: 'Sign in to teacher portal',
+          buttonUrl: loginUrl,
+          footer: `If you were not expecting this account, please contact ${this.email.brand} support.`,
+        },
+      );
+    } catch (err) {
+      this.logger.error(`Could not send teacher welcome email: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
   // ─── Helpers ───────────────────────────────────────────────
 
   private run(what: string, job: () => Promise<void>): void {
@@ -263,7 +295,8 @@ export class NotificationEmailService {
   }
 
   private link(path: string): string {
-    return `${this.config.get<string>('FRONTEND_URL', 'http://localhost:3000')}${path}`;
+    const base = this.config.get<string>('FRONTEND_URL', 'http://localhost:3000').replace(/\/+$/, '');
+    return `${base}${path}`;
   }
 
   private money(amount: number, currency: string): string {
